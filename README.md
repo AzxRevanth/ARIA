@@ -1,8 +1,8 @@
-# Cleo - Voice-First AI Personal Assistant
+# Aria - Voice-First AI Personal Assistant
 
 ## 🎯 Project Overview
 
-Cleo is a voice-first AI personal assistant built with Google's Agent Development Kit (ADK) that integrates with Google Workspace to manage your calendar, tasks, emails, and more. The system features a React-based voice interface with Firebase authentication and a FastAPI backend powered by multi-agent orchestration.
+Aria is a voice-first AI personal assistant built with Google's Agent Development Kit (ADK) that integrates with Google Workspace to manage your calendar, tasks, emails, and more. The system features a React-based voice interface with Firebase authentication and a FastAPI backend powered by multi-agent orchestration.
 
 ## ✨ Key Features
 
@@ -51,7 +51,7 @@ Google Workspace APIs
 ## 📂 Project Structure
 
 ```
-cleo/
+Aria/
 ├── backend/my_agent/              # FastAPI + ADK Backend
 │   ├── main.py                    # API server
 │   ├── orchestrator_agent.py      # Root agent
