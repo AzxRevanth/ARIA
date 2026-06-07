@@ -2,9 +2,8 @@ import os
 import logging
 from contextlib import asynccontextmanager
 from typing import Optional, Dict, Any
-from datetime import datetime
 
-from fastapi import FastAPI, HTTPException, status, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -13,7 +12,7 @@ import firebase_admin
 from firebase_admin import credentials, auth
 from google.cloud import firestore
 
-from google.adk.sessions import InMemorySessionStore
+from google.adk.sessions import InMemorySessionService
 from google.adk.runners import Runner
 from orchestrator_agent import root_agent
 
@@ -24,21 +23,31 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Initialize Firebase Admin SDK
+# Initialize Firebase Admin SDK (only once, check if already initialized)
 firebase_cred_path = os.getenv("FIREBASE_SERVICE_ACCOUNT_PATH", "./firebase-service-account.json")
-if not os.path.exists(firebase_cred_path):
-    logger.warning(f"Firebase service account file not found at {firebase_cred_path}")
-    logger.warning("Firebase authentication will not work until you add the service account JSON file")
-else:
-    cred = credentials.Certificate(firebase_cred_path)
-    firebase_admin.initialize_app(cred)
-    logger.info("Firebase Admin SDK initialized successfully")
+try:
+    # Try to get existing app
+    firebase_admin.get_app()
+    logger.info("Firebase Admin SDK already initialized")
+except ValueError:
+    # App doesn't exist, initialize it
+    if not os.path.exists(firebase_cred_path):
+        logger.warning(f"Firebase service account file not found at {firebase_cred_path}")
+        logger.warning("Firebase authentication will not work until you add the service account JSON file")
+    else:
+        cred = credentials.Certificate(firebase_cred_path)
+        firebase_admin.initialize_app(cred)
+        logger.info("Firebase Admin SDK initialized successfully")
 
-# Initialize ADK session store
-session_store = InMemorySessionStore()
+# Initialize ADK session service
+session_service = InMemorySessionService()
 
-# Initialize ADK runner
-runner = Runner(agent=root_agent, session_store=session_store)
+# Initialize ADK runner with app_name
+runner = Runner(
+    agent=root_agent,
+    session_service=session_service,
+    app_name="cleo"
+)
 
 # Initialize Firestore for user profiles
 db = firestore.Client(project=os.getenv("GOOGLE_CLOUD_PROJECT"))
@@ -145,13 +154,6 @@ async def root():
 async def create_session(request: CreateSessionRequest):
     """
     Create a new ADK session with Firebase authentication.
-    
-    This endpoint:
-    1. Verifies the Firebase ID token
-    2. Extracts the user's email from the token
-    3. Checks if user needs onboarding
-    4. Creates an ADK session with the email in session state
-    5. Returns the session_id to the frontend
     """
     try:
         # Verify Firebase ID token
@@ -182,7 +184,7 @@ User Profile:
 """
         
         # Create ADK session with user email and context in state
-        session = await session_store.create_session(
+        session = await session_service.create_session(
             state={
                 "user_email": user_email,
                 "user_context": user_context,
@@ -219,12 +221,9 @@ User Profile:
 
 @app.post("/api/onboarding", response_model=OnboardingResponse)
 async def complete_onboarding(request: OnboardingRequest):
-    """
-    Save user onboarding information.
-    """
+    """Save user onboarding information."""
     try:
-        # Retrieve session
-        session = await session_store.get_session(request.session_id)
+        session = await session_service.get_session(request.session_id)
         
         if not session:
             raise HTTPException(
@@ -263,7 +262,7 @@ User Profile:
         
         session.state["user_context"] = user_context
         session.state["needs_onboarding"] = False
-        await session_store.update_session(session)
+        await session_service.update_session(session)
         
         logger.info(f"Completed onboarding for user {user_email}")
         
@@ -284,12 +283,9 @@ User Profile:
 
 @app.post("/api/briefing", response_model=BriefingResponse)
 async def get_briefing(request: BriefingRequest):
-    """
-    Get morning or evening briefing.
-    """
+    """Get morning or evening briefing."""
     try:
-        # Retrieve session
-        session = await session_store.get_session(request.session_id)
+        session = await session_service.get_session(request.session_id)
         
         if not session:
             raise HTTPException(
@@ -343,17 +339,9 @@ async def get_briefing(request: BriefingRequest):
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest):
-    """
-    Process a chat message using the ADK agent.
-    
-    This endpoint:
-    1. Retrieves the session (which contains user_email in state)
-    2. Runs the root_agent with the user's message
-    3. Returns the agent's response
-    """
+    """Process a chat message using the ADK agent."""
     try:
-        # Retrieve session
-        session = await session_store.get_session(request.session_id)
+        session = await session_service.get_session(request.session_id)
         
         if not session:
             raise HTTPException(
@@ -361,7 +349,6 @@ async def chat(request: ChatRequest):
                 detail="Session not found. Please create a new session."
             )
         
-        # Verify session has user_email
         user_email = session.state.get("user_email")
         if not user_email:
             raise HTTPException(
@@ -399,7 +386,7 @@ async def chat(request: ChatRequest):
 async def get_session_info(session_id: str):
     """Get information about a session (for debugging)"""
     try:
-        session = await session_store.get_session(session_id)
+        session = await session_service.get_session(session_id)
         
         if not session:
             raise HTTPException(
